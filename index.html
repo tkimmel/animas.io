@@ -48,6 +48,8 @@ body.started:not(.idle) #bar,body.paused #bar{opacity:1;pointer-events:auto}
 .ln.t{font-size:66px;line-height:1.15;letter-spacing:.01em;margin-bottom:26px}
 .ln.gap{margin-top:16px}
 .ln .sc{font-variant-caps:all-small-caps;letter-spacing:.06em}
+.ln.cr a{color:inherit;text-decoration:none;border-bottom:1px solid rgba(111,107,101,.55);pointer-events:auto}
+.ln.cr a:hover{color:#a39d94;border-bottom-color:#a39d94}
 .ln.cr{font-family:"Avenir Next","Helvetica Neue","Segoe UI",system-ui,sans-serif;font-size:12px;line-height:1.7;letter-spacing:.2em;text-transform:uppercase;color:#6f6b65;margin-top:0}
 </style>
 </head>
@@ -837,8 +839,9 @@ P({ // 13 — the question
   cards:[{lines:[[8,'q',Q('Could it be that the Primer was just a conduit, a technological system that mediated between Nell and some human being who really loved her?')],
                  [17,'s','Neal Stephenson, The Diamond Age'],
                  [33,'cr','<span style="display:block;margin-top:34px">B. F. Skinner, 1948 &nbsp;·&nbsp; Keith Sakata, 2025 &nbsp;·&nbsp; J. C. R. Licklider, 1960 &nbsp;·&nbsp; Neal Stephenson, 1995</span>'],
-                 [35.5,'cr','made by a person and several AI agents, none of us immune'],
-                 [37.5,'cr','CC BY-NC-ND 4.0']]}],
+                 [35.5,'cr','made by a person and several AI agents, none immune to ritual'],
+                 [37.5,'cr','CC BY-NC-ND 4.0'],
+                 [39.5,'cr','<span style="display:block;margin-top:22px">Show me your ideas.</span>@coloradotravis on <a href="https://x.com/coloradotravis" target="_blank" rel="noopener">X</a> and <a href="https://bsky.app/profile/coloradotravis.bsky.social" target="_blank" rel="noopener">Bluesky</a>']]}],
   draw(t){drawCity(flight(camAll,camEnd,clamp(t/15),0),{N:1,D:1,a:1,others:1,fe:0,hero:0,time:F.cityT,tp:1,web:1,open:1});dawnWash(1)}
 });
 
@@ -915,7 +918,9 @@ addEventListener('keydown',e=>{
   if(e.key==='ArrowRight'&&e.shiftKey&&F.started){const p=passages[F.pi];if(F.tau<p.dur){F.silent=true;while(F.tau<p.dur)step(1/30);F.silent=false;au.settle();return}}
   press();
 });
-addEventListener('pointerdown',e=>{if(e.target.closest&&e.target.closest('#bar'))return;e.preventDefault();if(F.started){togglePause();return}press()});
+const shownLink=e=>{const a=e.target.closest&&e.target.closest('a');return a?(parseFloat(a.closest('.ln').style.opacity)>.5?'shown':'hidden'):null};
+addEventListener('click',e=>{if(shownLink(e)==='hidden')e.preventDefault()},true);
+addEventListener('pointerdown',e=>{if(e.target.closest&&e.target.closest('#bar'))return;if(shownLink(e)==='shown')return;e.preventDefault();if(F.started){togglePause();return}press()});
 /* pause and the chapter bar */
 const CHAPTERS=['a box','the clock','time runs','eight birds','ritual','a different box','climbing','a great many boxes','building a short circuit','the Primer','not an echo, but an answer','the partnership years','the question'];
 const MOVEMENT=i=>i<=5?'I':i<=9?'II':'III';
