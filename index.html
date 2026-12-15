@@ -49,6 +49,7 @@ body.started:not(.idle) #bar,body.paused #bar{opacity:1;pointer-events:auto}
 .ln.gap{margin-top:16px}
 .ln .sc{font-variant-caps:all-small-caps;letter-spacing:.06em}
 .ln.cr a{color:inherit;text-decoration:none;border-bottom:1px solid rgba(111,107,101,.55);pointer-events:auto}
+.ln.cr .so{display:block;margin-top:22px;margin-bottom:2px;font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Hoefler Text","Book Antiqua",Georgia,serif;font-size:14.5px;letter-spacing:.01em;text-transform:none;color:#cac4b9}
 .ln.cr a:hover{color:#a39d94;border-bottom-color:#a39d94}
 .ln.cr{font-family:"Avenir Next","Helvetica Neue","Segoe UI",system-ui,sans-serif;font-size:12px;line-height:1.7;letter-spacing:.2em;text-transform:uppercase;color:#6f6b65;margin-top:0}
 </style>
@@ -709,7 +710,7 @@ P({ // 5 — as if
   dur:38,
   step(t,dt){simStep(dt,{clock:1,near:1,wide:1,vol:1})},
   cards:[{out:20,lines:[[3,'q',Q('The bird behaves as if there were a causal relation between its behavior and the presentation of food, although such a relation is lacking.')],[8.5,'s','B. F. Skinner, 1948']]},
-         {lines:[[22.5,'','The pigeons\u2019 rules aren\u2019t foolish.'],[26,'','Often the thing you were doing when something good happened is part of why. Their brains reward them for finding the loop.'],[32,'','But the box is the wrong world for that reward loop.']]}],
+         {lines:[[22.5,'','The pigeons\u2019 rules aren\u2019t foolish.'],[26,'','In the wild, coincidence is often causal. Their brains bet on it.'],[32,'','But the box is the wrong world for that reward loop.']]}],
   draw(t){drawBoxes(F.S,CAM_W,{a:1,clock:1,reveal:1,asif:ss(.5,7,t),rate:1})}
 });
 P({ // 6 — a different box
@@ -841,7 +842,7 @@ P({ // 13 — the question
                  [33,'cr','<span style="display:block;margin-top:34px">B. F. Skinner, 1948 &nbsp;·&nbsp; Keith Sakata, 2025 &nbsp;·&nbsp; J. C. R. Licklider, 1960 &nbsp;·&nbsp; Neal Stephenson, 1995</span>'],
                  [35.5,'cr','made by a person and several AI agents, none immune to ritual'],
                  [37.5,'cr','CC BY-NC-ND 4.0'],
-                 [39.5,'cr','<span style="display:block;margin-top:22px">Show me your ideas.</span>@coloradotravis on <a href="https://x.com/coloradotravis" target="_blank" rel="noopener">X</a> and <a href="https://bsky.app/profile/coloradotravis.bsky.social" target="_blank" rel="noopener">Bluesky</a>']]}],
+                 [39.5,'cr','<span class="so">Show me your ideas</span>@coloradotravis on <a href="https://x.com/coloradotravis" target="_blank" rel="noopener">X</a> and <a href="https://bsky.app/profile/coloradotravis.bsky.social" target="_blank" rel="noopener">Bluesky</a>']]}],
   draw(t){drawCity(flight(camAll,camEnd,clamp(t/15),0),{N:1,D:1,a:1,others:1,fe:0,hero:0,time:F.cityT,tp:1,web:1,open:1});dawnWash(1)}
 });
 
