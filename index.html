@@ -20,7 +20,7 @@
 <style>
 :root{--ink:#ebe5d9;--dim:#8f8a82}
 html,body{margin:0;height:100%;background:#050507;overflow:hidden;cursor:default;-webkit-font-smoothing:antialiased}
-canvas{position:fixed;inset:0;width:100vw;height:100vh;display:block}
+canvas{position:fixed;left:0;top:0;display:block} /* size set in px by resize(): iOS 100vh is taller than the visible window */
 #words{position:fixed;left:50%;top:50%;width:1600px;height:900px;margin:-450px 0 0 -800px;transform-origin:50% 50%;pointer-events:none;
   font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Hoefler Text","Book Antiqua",Georgia,serif;color:var(--ink)}
 .card{position:absolute;left:230px;right:230px;bottom:52px;display:flex;flex-direction:column;align-items:center}
@@ -52,6 +52,43 @@ body.started:not(.idle) #bar,body.paused #bar{opacity:1;pointer-events:auto}
 .ln.cr .so{display:block;margin-top:22px;margin-bottom:2px;font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Hoefler Text","Book Antiqua",Georgia,serif;font-size:14.5px;letter-spacing:.01em;text-transform:none;color:#cac4b9}
 .ln.cr a:hover{color:#a39d94;border-bottom-color:#a39d94}
 .ln.cr{font-family:"Avenir Next","Helvetica Neue","Segoe UI",system-ui,sans-serif;font-size:12px;line-height:1.7;letter-spacing:.2em;text-transform:uppercase;color:#6f6b65;margin-top:0}
+/* ── a phone held upright ──
+   Nothing in this block applies without body.portrait, which resize() sets only when the window is more than
+   1.15 times as tall as it is wide.
+   The words get their own scale and a home line under the picture; the sizes come from resize() as custom properties. */
+body.portrait{touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+body.portrait #words{left:0;top:0;margin:0;transform-origin:0 0}
+body.portrait #hint{display:none}
+body.portrait .card{left:26px;right:26px;bottom:auto;top:66%}
+body.portrait .card.top{top:var(--label,3.5%);transition:opacity .6s}
+body.portrait.started:not(.idle) .card.top,body.portrait.paused .card.top{opacity:0} /* the bar says the same thing in the same place */
+body.portrait .card.mid{top:var(--title,20%);height:var(--title-h,42%)}
+body.portrait .card.mid .ln.gap{margin-top:auto;height:0}
+body.portrait .ln{max-width:none}
+body.portrait .ln.t{font-size:76px;margin-bottom:20px}
+body.portrait .ln.s{font-size:18.5px;line-height:1.6;letter-spacing:.2em;margin-top:13px}
+body.portrait .ln.cr{font-size:18px;line-height:1.75;letter-spacing:.16em;margin-top:0}
+body.portrait .ln.s+.ln.cr+.ln.cr{margin-top:11px}
+body.portrait .ln.cr .so{font-size:27px;letter-spacing:.01em;margin-top:26px;margin-bottom:8px}
+body.portrait .ln.cr a{position:relative}
+body.portrait .ln.cr a::after{content:'';position:absolute;left:calc(var(--tapx,30px)*-1);right:calc(var(--tapx,30px)*-1);top:50%;height:var(--tap,76px);transform:translateY(-50%)}
+/* the chapter bar goes to the top, where a thumb is not and the last card's links are not */
+body.portrait #bar{left:14px;right:14px;top:calc(8px + env(safe-area-inset-top,0px));bottom:auto;width:auto;transform:none;flex-wrap:wrap;gap:0 6px;
+  font-size:10.5px;letter-spacing:.13em;text-shadow:0 0 10px #050507,0 0 4px #050507}
+body.portrait #segs{order:-1;flex:0 0 100%;height:40px}
+body.portrait .sg::before{content:'';position:absolute;left:0;right:-3px;top:-21px;bottom:-21px}
+body.portrait #pp{position:relative;z-index:1;width:32px;height:32px}
+body.portrait #pp::after{content:'';position:absolute;inset:-7px}
+body.portrait #chap{flex:1;min-width:0;display:flex;justify-content:space-between;align-items:center;gap:12px;text-align:left}
+body.portrait #chap .ct{overflow:hidden;text-overflow:ellipsis}
+/* a phone on its side keeps the wide staging; only the bar moves, off the caption and into reach of a thumb */
+@media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
+  #bar{bottom:auto;top:6px}
+  #segs{height:40px}
+  .sg::before{content:'';position:absolute;left:0;right:-3px;top:-19px;bottom:-19px}
+  #pp{position:relative}
+  #pp::after{content:'';position:absolute;inset:-8px}
+}
 </style>
 </head>
 <body>
@@ -121,16 +158,49 @@ const BIRD_SEEDS=[77,2172,16,88, 58,104,2,60], PERSON_SEED=30629;
 
 /* ───────────── canvas ───────────── */
 const cv=document.getElementById('c'), c=cv.getContext('2d'), wordsEl=document.getElementById('words');
-let K=1, OX=0, OY=0, DPR=1, DPRCAP=2;
+let K=1, OX=0, OY=0, OYB=0, DPR=1, DPRCAP=2; // OYB: the margin under the stage (equal to OY except on a phone held upright)
+/* ── a phone held upright ──
+   The film is staged once, for a 1600×900 stage. Upright, a second camera films that stage. For each shot it holds one
+   rectangle of the stage (cx, cy, w, h), rolled by r, inside a band of the screen (top..bot, as fractions of the frame),
+   and the words keep a home line under it. pview() names the rectangle for every moment of the film; useStage() fits it.
+   PORT is true only when the window is more than 1.15 times as tall as it is wide; otherwise none of this runs. */
+let PORT=false, AX=0, AY=0, RL=0, SCX=W/2, SCY=CY, PV=null, booted=false;
+const LAY={w:0,h:0,c0:0,hc:0,sw:1,y(f){return this.c0+f*this.hc}}; // the upright frame, in CSS px; y(f) is a height in it
+const HOME=.66, TITLE_AT=.22, KEY_AT=.52; // where the words start, where the title starts, where the light waits
 function resize(){
   DPR=Math.min(DPRCAP,window.devicePixelRatio||1);
   cv.width=Math.round(innerWidth*DPR); cv.height=Math.round(innerHeight*DPR);
-  K=Math.min(cv.width/W,cv.height/H); OX=(cv.width-W*K)/2; OY=(cv.height-H*K)/2;
-  wordsEl.style.transform='scale('+(K/DPR)+')';
+  cv.style.width=innerWidth+'px'; cv.style.height=innerHeight+'px';
+  PORT=innerHeight>innerWidth*1.15;
+  document.body.classList.toggle('portrait',PORT);
+  if(!PORT){
+    K=Math.min(cv.width/W,cv.height/H); OX=(cv.width-W*K)/2; OY=(cv.height-H*K)/2; OYB=OY;
+    wordsEl.style.cssText=''; wordsEl.style.transform='scale('+(K/DPR)+')';
+    if(booted)relayCards();
+    return;
+  }
+  // The frame is the visible window (innerHeight, not 100vh), capped so a very tall phone keeps picture and words together.
+  // Narration is 19 CSS px on a 390-wide phone and scales with the screen between 15 and 24.
+  const w=innerWidth,h=innerHeight,hc=Math.min(h,w*2.1),sw=19/31*clamp(Math.min(w/390,h/700),.8,1.25);
+  LAY.w=w;LAY.h=h;LAY.hc=hc;LAY.c0=(h-hc)*.4;LAY.sw=sw;
+  wordsEl.style.cssText='width:'+w/sw+'px;height:'+h/sw+'px;transform:scale('+sw+')';
+  const px=v=>(v/sw).toFixed(1)+'px', st=wordsEl.style;
+  st.setProperty('--label',px(LAY.y(.035)));st.setProperty('--title',px(LAY.y(TITLE_AT)));st.setProperty('--title-h',px(LAY.y(HOME)-LAY.y(TITLE_AT)));
+  st.setProperty('--tap',px(46));st.setProperty('--tapx',px(17));
+  if(booted)relayCards();
+}
+function useStage(v){ // fit one shot's rectangle into its band of the screen
+  const cs=Math.abs(Math.cos(v.r)),sn=Math.abs(Math.sin(v.r)),y0=LAY.y(v.top)*DPR,y1=LAY.y(v.bot)*DPR;
+  K=Math.min(cv.width/(cs*v.w+sn*v.h),(y1-y0)/(sn*v.w+cs*v.h)); AX=cv.width/2; AY=(y0+y1)/2; RL=v.r; SCX=v.cx; SCY=v.cy;
+  OX=AX-K*SCX; OY=AY-K*SCY; OYB=cv.height-OY-H*K;
 }
 addEventListener('resize',resize); resize();
-const base=()=>c.setTransform(K,0,0,K,OX,OY);
-const world=cam=>c.setTransform(K*cam.z,0,0,K*cam.z,OX+K*(W/2-cam.x*cam.z),OY+K*(CY-cam.y*cam.z));
+// iOS can report the new window a beat after it says it turned; ask again, and do nothing if nothing changed
+{const again=()=>{if(cv.style.width!==innerWidth+'px'||cv.style.height!==innerHeight+'px')resize()};
+ if(window.visualViewport)visualViewport.addEventListener('resize',again);
+ addEventListener('orientationchange',()=>setTimeout(again,300))}
+const base=()=>{if(PORT){c.setTransform(1,0,0,1,AX,AY);c.rotate(RL);c.scale(K,K);c.translate(-SCX,-SCY)}else c.setTransform(K,0,0,K,OX,OY)};
+const world=cam=>{if(PORT){base();c.translate(W/2,CY);c.scale(cam.z,cam.z);c.translate(-cam.x,-cam.y)}else c.setTransform(K*cam.z,0,0,K*cam.z,OX+K*(W/2-cam.x*cam.z),OY+K*(CY-cam.y*cam.z))};
 const camMix=(a,b,t)=>({x:lerp(a.x,b.x,t),y:lerp(a.y,b.y,t),z:Math.exp(lerp(Math.log(a.z),Math.log(b.z),t))});
 let GA=1; const al=a=>{c.globalAlpha=clamp(GA*a)};
 const add=()=>{c.globalCompositeOperation='lighter'}, over=()=>{c.globalCompositeOperation='source-over'};
@@ -317,6 +387,7 @@ function drawWire(bd,s,a,rate){
   over();
 }
 function drawBoxes(s,cam,o){ // o:{a, clock, reveal, asif, rate}
+  if(PORT)useStage(PV.b);
   const ga=GA;GA=ga*o.a;world(cam);
   for(const bd of birds){const a=bd.i===HERO?1:o.reveal;drawWire(bd,s,a*o.clock,o.rate)}
   drawClock(s,o.clock,o.rate);
@@ -402,7 +473,7 @@ const au=(()=>{
       bus=newBus();pendingBed=undefined},
     quietly(fn){const q=quiet;quiet=true;try{fn()}finally{quiet=q}},
     settle(){if(pendingBed!==undefined){const b=pendingBed;pendingBed=undefined;A.bed(...b)}},
-    start(){if(ctx)return;const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;build(new AC(),true);if(ctx.state==='suspended')ctx.resume()},
+    start(){if(ctx)return;const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}build(new AC(),true);if(ctx.state==='suspended')ctx.resume()},
     set(o,tc){if(!ctx)return;const t=now();tc=tc||1.5;
       if(o.room!=null)N.room.gain.setTargetAtTime(o.room*.016,t,tc);
       if(o.drone!=null)N.drone.gain.setTargetAtTime(o.drone*.028,t,tc);
@@ -506,7 +577,7 @@ function drawCoil(LP,a,nvis,lin){
   over();return {think,br,arrive:u>=.9?Math.sin((u-.9)/.1*Math.PI):0,z:Z0+RISE*LP};
 }
 function drawRoomScene(a,LP,o){ // o:{lin,nvis}
-  if(a<=.003)return;const ga=GA;GA=ga*a;base();
+  if(a<=.003)return;if(PORT)useStage(PV.r);const ga=GA;GA=ga*a;base();
   const top=ss(.5,1.45,V.p);
   drawRoom3(1,top);
   drawPerson3(1,F.pglow||0,F.pflare||0);
@@ -556,7 +627,9 @@ function figTop(x,y,rot,sc,a,child){ // a person, from where the experimenter st
   c.restore();
 }
 function drawCity(cam,o){ // o:{N night, D dawn, a, others, fe, hero, tp thread progress, web, time}
-  world(cam);const z=cam.z,s=ROOM*z,hw=(W/2+OX/K)/z+ROOM,x0=cam.x-hw,x1=cam.x+hw,y0=cam.y-(CY+OY/K)/z-ROOM,y1=cam.y+(H-CY+OY/K)/z+ROOM;
+  if(PORT)useStage(PV.c);
+  world(cam);const z=cam.z,s=ROOM*z,hw=(W/2+OX/K)/z+ROOM;let x0=cam.x-hw,x1=cam.x+hw,y0=cam.y-(CY+OY/K)/z-ROOM,y1=cam.y+(H-CY+OYB/K)/z+ROOM;
+  if(PORT){const b=seen(cam);x0=b[0]-ROOM;x1=b[1]+ROOM;y0=b[2]-ROOM;y1=b[3]+ROOM}
   const tm=o.time,D=o.D||0,N=o.N||0;
   if(s>13&&o.others>.003){ // the dark boxes, in one stroke
     const fa=o.a*o.others*ss(13,26,s);over();c.beginPath();
@@ -627,10 +700,76 @@ function drawSpecial(q,A,s,o){
   }
 }
 function dawnWash(D){ // light arriving from the east; never a white field
-  if(D<=0)return;base();add();
+  if(D<=0)return;if(PORT)return dawnTall(D);base();add();
   let g=c.createLinearGradient(W+OX/K,0,-OX/K,0);g.addColorStop(0,'rgba(255,128,92,'+(.3*D)+')');g.addColorStop(.42,'rgba(214,84,128,'+(.13*D)+')');g.addColorStop(1,'rgba(52,62,160,'+(.12*D)+')');
-  al(1);c.fillStyle=g;c.fillRect(-OX/K,-OY/K,W+2*OX/K,H+2*OY/K);
+  al(1);c.fillStyle=g;c.fillRect(-OX/K,-OY/K,W+2*OX/K,H+(OY+OYB)/K);
   glow(W+OX/K+160,CY-140,1000,'255,160,112',.6*D*D);over();
+}
+/* ───────────── the upright staging ─────────────
+   One function of (passage, seconds) says what a phone held upright shows; nothing here keeps state, so turning the
+   phone, or Safari's toolbars coming and going, just asks it again. Three things differ from the wide film:
+   · each shot is reframed for a tall frame, picture above, words on a home line below;
+   · when the film pulls back from one box to many, the frame turns a quarter-turn (QT), so the eight boxes stand two
+     by four and the long city stands tall. The thread then climbs the screen and the dawn comes from the top;
+   · under the home line the picture sinks into a soft dark (scrim), which is the tall frame's bottom edge.
+   Rectangles are in stage units, as the wide film frames them before any roll. The numbers are staging choices,
+   made by eye on 390×730 and checked on the screens listed in notes.md. */
+const QT=/[?&]turn=0/.test(location.search)?0:-Math.PI/2; // ?turn=0 leaves the quarter-turn out: an untuned comparison, to see on a phone what the turn buys
+const view=(cx,cy,w,h,r,top,bot)=>({cx,cy,w,h,r:r||0,top:top??.10,bot:bot??.62});
+const V_A=view(800,383,705,600),              // one box
+  V_B=view(748,360,665,700),                  // the box and its clock
+  V_GRID=view(800,392,1210,710,QT,.04,.72),   // eight boxes, stood two by four
+  V_ROOM=view(800,400,700,680),               // the room, from the side
+  V_CLIMB=view(800,610,700,700),              // the coil's top, the sitter sinking away under it
+  V_TOP=view(800,392,700,700), V_TOPQ=view(800,392,700,700,QT), // one room from above; the same after the turn
+  V_FE=view(800,420,700,700,QT),              // the room that did not go dark
+  V_ALL=view(800,392,1350,1060,QT,.04,.80),   // the whole city, stood tall
+  V_THREAD=view(800,414,1260,540,QT,.06,.64), // the first thread, end to end
+  V_END=view(581,438,560,520,QT,.03,.43);     // Nell and the book, the thread leaving upward (endHome() sets its lower edge)
+function vmix(a,b,e){const g=(p,q)=>Math.exp(lerp(Math.log(p),Math.log(q),e));
+  return {cx:lerp(a.cx,b.cx,e),cy:lerp(a.cy,b.cy,e),w:g(a.w,b.w),h:g(a.h,b.h),r:lerp(a.r,b.r,e),top:lerp(a.top,b.top,e),bot:lerp(a.bot,b.bot,e)}}
+function pview(pi,t){ // b, r, c: the phone's camera on the boxes, the room, the city. home: where the words start. scrim: 0..1, soft: how long its ramp is
+  let b=V_A,r=V_ROOM,c=V_TOP,home=HOME,scrim=0,soft=0;
+  switch(pi){
+  case 2:b=vmix(V_A,V_B,seg(0,5.5,t));break;
+  case 3:b=V_B;break;
+  case 4:b=vmix(V_B,V_GRID,seg(0,13,t));home=.755;break;
+  case 5:b=V_GRID;home=.755;break;
+  case 6:b=V_GRID;scrim=ss(3,4.5,t);break;
+  case 7:r=b=vmix(vmix(V_ROOM,V_CLIMB,seg(1,9,t)),V_TOP,seg(19,29,t));scrim=1;break;
+  case 8:c=r=b=t<31?vmix(V_TOP,V_ALL,ease((t-2)/17)):vmix(V_ALL,V_FE,ease((t-31)/13));scrim=lerp(1,.8,ss(1,5,t));break;
+  case 9:c=V_FE;scrim=.8;break;
+  case 10:c=vmix(V_FE,V_TOPQ,ease((t-9)/14));scrim=lerp(.8,.92,ss(24,27,t));break; // the thread trails down through the words' place: let it sink
+  case 11:c=vmix(V_TOPQ,V_THREAD,ease(t/12));scrim=lerp(.92,.7,ss(2,12,t));break;
+  case 12:c=vmix(V_THREAD,V_ALL,seg(0,13,t));scrim=lerp(.7,.5,ss(6,38,t));soft=ss(6,38,t);break;
+  case 13:home=endHome();c=vmix(V_ALL,{...V_END,bot:home-.04},ease(t/15));scrim=.5;soft=1;break;
+  }
+  return {b,r,c,home,scrim,soft};
+}
+const END_FOOT=58; // CSS px kept clear under the last card's links, for the parked light (and for a browser bar that floats over the page, if a phone has one: raise this)
+function endHome(){ // the last card is the tallest: it stands on the bottom of the screen and the picture takes what is left above it
+  const cd=F.cards[0];if(!cd||!cd.home)return .47;if(!cd.hh)cd.hh=cd.el.offsetHeight;
+  return clamp((LAY.h-END_FOOT-cd.hh*LAY.sw-LAY.c0)/LAY.hc,.38,.56);
+}
+function seen(cam){ // the world rectangle the screen can see through the phone's camera, roll included
+  const cs=Math.cos(RL),sn=Math.sin(RL);let x0=1e18,x1=-1e18,y0=1e18,y1=-1e18;
+  for(const sx of [0,cv.width])for(const sy of [0,cv.height]){const dx=(sx-AX)/K,dy=(sy-AY)/K,
+    px=cam.x+(SCX+dx*cs+dy*sn-W/2)/cam.z,py=cam.y+(SCY-dx*sn+dy*cs-CY)/cam.z;
+    x0=Math.min(x0,px);x1=Math.max(x1,px);y0=Math.min(y0,py);y1=Math.max(y1,py)}
+  return [x0,x1,y0,y1];
+}
+function scrim(s,home,soft){ // the tall frame's bottom edge: the picture sinks into the dark where the words begin (in daylight, over a longer ramp)
+  if(!(s>0))return;const y=LAY.y(home)*DPR,a=y-lerp(88,210,soft)*DPR,b=y+lerp(-4,60,soft)*DPR;
+  c.setTransform(1,0,0,1,0,0);over();c.globalAlpha=1;
+  const g=c.createLinearGradient(0,a,0,b);g.addColorStop(0,'rgba(5,5,7,0)');g.addColorStop(.35,'rgba(5,5,7,'+(.22*s)+')');g.addColorStop(.7,'rgba(5,5,7,'+(.72*s)+')');g.addColorStop(1,'rgba(5,5,7,'+s+')');
+  c.fillStyle=g;c.fillRect(0,a,cv.width,cv.height-a);
+}
+function dawnTall(D){ // after the quarter-turn the east is the top of the screen
+  c.setTransform(1,0,0,1,0,0);if(!QT){c.translate(cv.width,0);c.rotate(Math.PI/2)} // without the turn, the east stays on the right
+  add();const cw=QT?cv.width:cv.height,ch=QT?cv.height:cv.width,u=ch/W;
+  const g=c.createLinearGradient(0,0,0,ch);g.addColorStop(0,'rgba(255,128,92,'+(.3*D)+')');g.addColorStop(.42,'rgba(214,84,128,'+(.13*D)+')');g.addColorStop(1,'rgba(52,62,160,'+(.12*D)+')');
+  al(1);c.fillStyle=g;c.fillRect(0,0,cw,ch);
+  glow(cw/2-140*u,-160*u,1000*u,'255,160,112',.6*D*D);over();
 }
 function flight(a,b,t,dip){const e=ease(t),z=Math.exp(lerp(Math.log(a.z),Math.log(b.z),e)-dip*Math.pow(Math.sin(Math.PI*e),1.3));
   // with no dip, the ground moves in proportion to how much of it is in view, so the subject never slides off
@@ -664,7 +803,8 @@ function simStep(dt,o){ // advance the boxes' clock; sound what happens
 
 P({ // 0 — threshold
   dur:0,
-  cards:[{mid:1,lines:[[.6,'t','Conduit'],[1.6,'s','a film in three movements'],[2.6,'s gap','<span style="display:block;margin-top:250px">touch the light, or any key &nbsp;·&nbsp; f for full screen</span>']]}],
+  cards:[{mid:1,lines:[[.6,'t','Conduit'],[1.6,'s','a film in three movements'],[2.6,'s gap','<span style="display:block;margin-top:250px">touch the light, or any key &nbsp;·&nbsp; f for full screen</span>',
+      '<span style="display:block">touch the light, or any key<br>f for full screen</span>']]}],
   draw(){}
 });
 P({ // 1 — a box
@@ -839,7 +979,8 @@ P({ // 13 — the question
         [26,()=>au.bed([110,164.81,196,246.94,293.66,369.99],.42,8,1300)]],
   cards:[{lines:[[8,'q',Q('Could it be that the Primer was just a conduit, a technological system that mediated between Nell and some human being who really loved her?')],
                  [17,'s','Neal Stephenson, The Diamond Age'],
-                 [33,'cr','<span style="display:block;margin-top:34px">B. F. Skinner, 1948 &nbsp;·&nbsp; Keith Sakata, 2025 &nbsp;·&nbsp; J. C. R. Licklider, 1960 &nbsp;·&nbsp; Neal Stephenson, 1995</span>'],
+                 [33,'cr','<span style="display:block;margin-top:34px">B. F. Skinner, 1948 &nbsp;·&nbsp; Keith Sakata, 2025 &nbsp;·&nbsp; J. C. R. Licklider, 1960 &nbsp;·&nbsp; Neal Stephenson, 1995</span>',
+                      '<span style="display:block;margin-top:30px">B. F. Skinner, 1948<br>Keith Sakata, 2025<br>J. C. R. Licklider, 1960<br>Neal Stephenson, 1995</span>'],
                  [35.5,'cr','made by a person and several AI agents'],
                  [37.5,'cr','CC BY-NC-ND 4.0'],
                  [39.5,'cr','<span class="so">Show me your ideas</span>@coloradotravis on <a href="https://x.com/coloradotravis" target="_blank" rel="noopener">X</a> and <a href="https://bsky.app/profile/coloradotravis.bsky.social" target="_blank" rel="noopener">Bluesky</a>']]}],
@@ -849,10 +990,16 @@ P({ // 13 — the question
 /* ───────────── engine ───────────── */
 function mountCards(p){
   F.cards=(p.cards||[]).map(cd=>{const el=document.createElement('div');el.className='card'+(cd.mid?' mid':cd.top?' top':'');
-    const lines=cd.lines.map(([at,cls,html])=>{const l=document.createElement('div');l.className='ln '+cls;l.innerHTML=html;el.appendChild(l);return {at,l}});
-    wordsEl.appendChild(el);return {el,lines,out:cd.out??1e9,first:cd.lines[0][0]}});
+    const lines=cd.lines.map(([at,cls,html,tall])=>{const l=document.createElement('div');l.className='ln '+cls;l.innerHTML=PORT&&tall?tall:html;el.appendChild(l);return {at,l,html,tall,cur:PORT&&tall?tall:html}});
+    wordsEl.appendChild(el);return {el,lines,out:cd.out??1e9,first:cd.lines[0][0],home:!(cd.mid||cd.top),tp:'',hh:0}});
+}
+function relayCards(){ // the screen changed shape: give each card the words and the place its staging wants
+  for(const cd of F.cards){cd.hh=0;if(!PORT&&cd.tp){cd.el.style.top='';cd.tp=''}
+    for(const ln of cd.lines)if(ln.tall){const want=PORT?ln.tall:ln.html;if(ln.cur!==want){ln.l.innerHTML=want;ln.cur=want}}}
 }
 function updateCards(tau){
+  if(PORT)for(const cd of F.cards)if(cd.home){ // words start on the home line; a card too tall for what is left under it starts higher
+    if(!cd.hh)cd.hh=cd.el.offsetHeight;const tp=(Math.min(LAY.y(PV.home),LAY.h-38-cd.hh*LAY.sw)/LAY.sw).toFixed(1)+'px';if(cd.tp!==tp){cd.el.style.top=tp;cd.tp=tp}}
   for(const cd of F.cards){const o=1-ss(cd.out,cd.out+1.5,tau), vis=tau>=cd.first-.05&&tau<cd.out+1.6;
     cd.el.style.visibility=vis?'visible':'hidden'; if(!vis)continue;
     for(const ln of cd.lines){const a=ss(ln.at,ln.at+1.9,tau)*o;ln.l.style.opacity=a.toFixed(3);
@@ -873,16 +1020,19 @@ function step(dt){
 }
 const BREATH=1.5;
 function drawKey(){
-  const t=F.started?ease((F.live-F.startLive)/2.6):0, x=W/2, y=lerp(562,877,t), r=lerp(19,5.5,t);
+  const t=F.started?ease((F.live-F.startLive)/2.6):0; let x=W/2, y=lerp(562,877,t), r=lerp(19,5.5,t);
   const br=F.started?F.lit:1, pulse=.78+.22*Math.sin(F.live*1.7);
-  base();over();al(1);c.strokeStyle='rgba(235,229,217,'+(.16+.3*br)+')';c.lineWidth=1;c.beginPath();c.arc(x,y,r+2.5,0,TAU);c.stroke();
+  if(PORT){x=LAY.w/2;y=lerp(LAY.y(KEY_AT),LAY.h-17,t);r=lerp(15,4.5,t);c.setTransform(DPR,0,0,DPR,0,0)}else base();
+  over();al(1);c.strokeStyle='rgba(235,229,217,'+(.16+.3*br)+')';c.lineWidth=1;c.beginPath();c.arc(x,y,r+2.5,0,TAU);c.stroke();
   c.fillStyle='rgba(60,54,46,1)';c.beginPath();c.arc(x,y,r,0,TAU);c.fill();
   if(br>.01){c.fillStyle='rgba(255,240,208,'+(.9*br*pulse)+')';c.beginPath();c.arc(x,y,r,0,TAU);c.fill();add();glow(x,y,r*7,GOLD,.45*br*pulse);over()}
   if(F.flash>0){add();glow(x,y,r*14,GOLD,F.flash);over()}
 }
 function draw(){
+  if(PORT)PV=pview(F.pi,F.tau);
   c.setTransform(1,0,0,1,0,0);over();c.globalAlpha=1;c.fillStyle='#050507';c.fillRect(0,0,cv.width,cv.height);
   GA=1;passages[F.pi].draw(F.tau);
+  if(PORT)scrim(PV.scrim,PV.home,PV.soft);
   c.setTransform(1,0,0,1,0,0);over();c.globalAlpha=1;
   const vg=c.createRadialGradient(cv.width/2,cv.height*.46,cv.height*.35,cv.width/2,cv.height*.46,Math.hypot(cv.width,cv.height)*.6);
   vg.addColorStop(0,'rgba(5,5,7,0)');vg.addColorStop(1,'rgba(5,5,7,.78)');c.fillStyle=vg;c.fillRect(0,0,cv.width,cv.height);
@@ -892,12 +1042,15 @@ function draw(){
 }
 let lastT=0, slow=0, idleT=0;const hintEl=document.getElementById('hint');
 addEventListener('pointermove',()=>{document.body.classList.remove('idle');clearTimeout(idleT);idleT=setTimeout(()=>document.body.classList.add('idle'),2600)});
+// a finger has no hover: each touch shows the bar for a moment, the way a moving mouse does
+addEventListener('pointerdown',e=>{if(e.pointerType==='mouse')return;document.body.classList.remove('idle');clearTimeout(idleT);idleT=setTimeout(()=>document.body.classList.add('idle'),2600)},true);
 function frame(now){
   const dt=Math.min(.05,(now-lastT)/1000||0);lastT=now;
   if(F.flash>0)F.flash=Math.max(0,F.flash-dt*1.4);
   if(!F.paused)step(dt);draw();updateBar();requestAnimationFrame(frame);
   // if the machine is struggling, give up pixels before giving up motion
-  slow=slow*.96+(dt>.03?.04:0);if(slow>.6&&DPRCAP>1&&F.live>4){DPRCAP=Math.max(1,DPRCAP-.5);slow=0;resize()}
+  // (a phone in Low Power Mode draws a steady 30 frames a second, 33 ms each: that is the phone's choice, not a struggle, and fewer pixels would not buy it motion)
+  slow=slow*.96+(dt>(PORT?.036:.03)?.04:0);if(slow>.6&&DPRCAP>1&&F.live>4){DPRCAP=Math.max(1,DPRCAP-.5);slow=0;resize()}
 }
 function press(){
   if(!F.started){F.started=true;F.startLive=F.live;F.flash=.9;au.start();au.threshold();enterPassage(1);document.body.classList.add('started');return}
@@ -932,6 +1085,9 @@ for(let i=1;i<passages.length;i++){const d=document.createElement('div');d.class
   d.addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();const r=d.getBoundingClientRect();goTo(i,clamp((e.clientX-r.left)/r.width)*passages[i].dur)});
   segsEl.appendChild(d)}
 ppEl.addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();togglePause()});
+// A finger's pointerdown does not count as a user gesture in Safari (only its pointerup/touchend does), so the
+// context made on first touch can stay suspended: wake it on the lift too, unless the film is paused.
+['pointerup','touchend'].forEach(t=>addEventListener(t,()=>{const x=au.ctx&&au.ctx();if(x&&x.state==='suspended'&&!F.paused)x.resume()},true));
 function setPaused(v){F.paused=v;const x=au.ctx&&au.ctx();if(x){v?x.suspend():x.resume()}document.body.classList.toggle('paused',v);ppEl.innerHTML=v?'&#9654;':'&#10073;&#10073;';ppEl.setAttribute('aria-label',v?'play':'pause')}
 function togglePause(){if(F.started)setPaused(!F.paused)}
 function goTo(i,tau){const keep=F.paused;au.reset();seek(i,tau);au.settle();F.lit=0;updateBar();if(!keep)setPaused(false)}
@@ -940,11 +1096,12 @@ const mmss=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
 function updateBar(){if(!F.started)return;let done=0;
   for(let i=1;i<passages.length;i++){const f=i<F.pi?1:i===F.pi?clamp(F.tau/passages[i].dur):0;segFill[i-1].style.width=(f*100).toFixed(2)+'%';if(i<F.pi)done+=passages[i].dur}
   done+=Math.min(F.tau,passages[F.pi].dur);
+  if(PORT){chapEl.innerHTML=F.pi>0?'<span class="ct">'+MOVEMENT(F.pi)+' · <b>'+CHAPTERS[F.pi-1]+'</b></span><span>'+mmss(done)+' / '+mmss(TOTAL)+'</span>':'';return}
   chapEl.innerHTML=F.pi>0?MOVEMENT(F.pi)+' · <b>'+CHAPTERS[F.pi-1]+'</b> &nbsp; '+mmss(done)+' / '+mmss(TOTAL):''}
 window.__film={F,passages,seek,step,draw,press,au,enterPassage};
-enterPassage(0);
+enterPassage(0);booted=true;
 {const q=new URLSearchParams(location.search);if(q.has('p')){seek(+q.get('p'),+(q.get('t')||0))}
- if(!q.has('still'))requestAnimationFrame(frame);else{draw()}}
+ if(!q.has('still'))requestAnimationFrame(frame);else{draw();addEventListener('resize',draw)}}
 </script>
 </body>
 </html>
